@@ -1,0 +1,113 @@
+@import "tailwindcss";
+
+/*
+ * LunchVote Global Design System
+ * Modern purple-and-blue atmospheric gradient canvas paired with crisp
+ * elevated cards, Plus Jakarta Sans display typography, and tabular metrics.
+ */
+@theme {
+  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    color: #0f172a;
+    background-color: #251f6b;
+    background-image:
+      radial-gradient(ellipse 80% 55% at 12% 8%, rgba(124, 58, 237, 0.52), transparent 60%),
+      radial-gradient(ellipse 70% 50% at 88% 14%, rgba(37, 99, 235, 0.55), transparent 60%),
+      radial-gradient(ellipse 75% 60% at 50% 96%, rgba(79, 70, 229, 0.45), transparent 65%),
+      linear-gradient(135deg, #2e1065 0%, #312e81 48%, #1d4ed8 100%);
+    background-attachment: fixed;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+}
+
+/* Crisp elevated card surface used consistently across dashboard modules */
+.lv-card {
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow:
+    0 20px 45px -18px rgba(15, 23, 42, 0.28),
+    0 4px 12px -4px rgba(30, 27, 75, 0.14);
+}
+
+/* Subtle glass surface for secondary chrome directly on the gradient canvas */
+.lv-glass {
+  background: rgba(255, 255, 255, 0.11);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* Smooth GPU-composited card entrance animation */
+@keyframes lv-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Tactile pop feedback when casting a vote */
+@keyframes lv-pop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.12);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+/* Subtle toast slide-in */
+@keyframes lv-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-lv-enter {
+  animation: lv-enter 280ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-lv-pop {
+  animation: lv-pop 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.animate-lv-toast {
+  animation: lv-toast-in 220ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Respect user motion preferences for accessibility */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "LunchVote",
+  "description": "Suggest restaurants, cast live votes, and pick your team's next lunch spot with persistent local storage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
