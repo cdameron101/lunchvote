@@ -22,8 +22,10 @@ import {
   createStarterLocations,
   loadLocations,
   loadPollStatus,
+  loadUserVote,
   saveLocations,
   savePollStatus,
+  saveUserVote,
 } from './utils/storage';
 
 interface ToastState {
@@ -33,14 +35,30 @@ interface ToastState {
 
 /**
  * LunchVote — Local Lunch Polling Dashboard
- * Lets users suggest restaurants, cast live votes, track percentage-based
- * progress bars and the current leader, close the poll to announce the winner,
- * and reset polls—all persisted automatically in browser localStorage.
+ *
+ * Single-vote-per-user logic overview:
+ * - `userVoteId` holds the ID of the one restaurant this browser/user has voted
+ *   for in the current poll, or `null` if they have not cast a vote yet.
+ * - Clicking Vote on a restaurant when `userVoteId === null` adds +1 vote and
+ *   saves that restaurant's ID to `userVoteId` (persisted in localStorage).
+ * - Clicking Vote on the restaurant where `userVoteId === id` is ignored so
+ *   repeated clicks can never inflate its vote count.
+ * - Clicking Switch Vote on a different restaurant atomically subtracts 1 vote
+ *   from the previous selection (`userVoteId`), adds 1 vote to the new
+ *   selection (`id`), and updates `userVoteId` in state and localStorage.
+ * - Removing a vote or resetting the poll clears `userVoteId` back to `null`.
  */
 export default function App() {
-  // Hydrate restaurants and poll open/closed state from localStorage.
-  const [locations, setLocations] = useState<LunchLocation[]>(() => loadLocations());
+  // Hydrate initial restaurants once so loadUserVote validates against the exact same list.
+  const initialLocationsRef = useRef<LunchLocation[] | null>(null);
+  if (initialLocationsRef.current === null) {
+    initialLocationsRef.current = loadLocations();
+  }
+  const [locations, setLocations] = useState<LunchLocation[]>(initialLocationsRef.current);
   const [pollStatus, setPollStatus] = useState<PollStatus>(() => loadPollStatus());
+  const [userVoteId, setUserVoteId] = useState<string | null>(() =>
+    loadUserVote(initialLocationsRef.current ?? []),
+  );
   const [sortMode, setSortMode] = useState<SortMode>('votes');
   const [searchQuery, setSearchQuery] = useState('');
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
@@ -49,7 +67,7 @@ export default function App() {
 
   const isPollClosed = pollStatus === 'closed';
 
-  // Persist locations and votes whenever they change.
+  // Persist locations and vote counts whenever they change.
   useEffect(() => {
     saveLocations(locations);
   }, [locations]);
@@ -58,6 +76,11 @@ export default function App() {
   useEffect(() => {
     savePollStatus(pollStatus);
   }, [pollStatus]);
+
+  // Persist the user's single selected vote ID (or clear it when null).
+  useEffect(() => {
+    saveUserVote(userVoteId);
+  }, [userVoteId]);
 
   // Clean up any active toast timer on unmount.
   useEffect(() => {
@@ -149,34 +172,99 @@ export default function App() {
     showToast(`Added "${name}" to the poll.`);
   };
 
-  /** Increments the vote count for a restaurant by 1. */
-  const handleVote = (id: string) => {
+  /**
+   * Casts the user's single allowed vote or moves it to another restaurant.
+   *
+   * Guardrails enforced:
+   * 1. Closed polls reject all voting changes.
+   * 2. Clicking the already-selected restaurant is a strict no-op, preventing
+   *    repeated clicks from inflating its vote count.
+   * 3. Switching restaurants decrements the previous choice (floored at 0) and
+   *    increments the new choice inside one immutable state update so totals
+   *    always stay consistent.
+   */
+  const handleVote = (targetId: string) => {
     if (isPollClosed) return;
+
+    // Guard: prevent duplicate votes on the currently selected restaurant.
+    if (userVoteId === targetId) return;
+
+    const previousVoteId = userVoteId;
+    const targetLocation = locations.find((loc) => loc.id === targetId);
+    if (!targetLocation) return;
+
+    // Atomically move the vote from previousVoteId (if any) to targetId.
     setLocations((prev) =>
-      prev.map((loc) => (loc.id === id ? {...loc, votes: loc.votes + 1} : loc)),
+      prev.map((loc) => {
+        if (loc.id === previousVoteId) {
+          return {...loc, votes: Math.max(0, loc.votes - 1)};
+        }
+        if (loc.id === targetId) {
+          return {...loc, votes: loc.votes + 1};
+        }
+        return loc;
+      }),
     );
+
+    // Record the new single vote selection (auto-persisted via useEffect).
+    setUserVoteId(targetId);
+
+    if (previousVoteId) {
+      showToast(`Moved your vote to "${targetLocation.name}".`);
+    } else {
+      showToast(`Voted for "${targetLocation.name}".`);
+    }
   };
 
-  /** Decrements the vote count for a restaurant by 1 (minimum 0). */
-  const handleUnvote = (id: string) => {
+  /**
+   * Withdraws the user's active vote from the selected restaurant so they can
+   * unselect their choice without casting another vote right away.
+   */
+  const handleRemoveVote = (targetId: string) => {
     if (isPollClosed) return;
+
+    // Guard: only allow removing the vote currently owned by this user.
+    if (userVoteId !== targetId) return;
+
+    const targetLocation = locations.find((loc) => loc.id === targetId);
     setLocations((prev) =>
-      prev.map((loc) => (loc.id === id ? {...loc, votes: Math.max(0, loc.votes - 1)} : loc)),
+      prev.map((loc) =>
+        loc.id === targetId ? {...loc, votes: Math.max(0, loc.votes - 1)} : loc,
+      ),
     );
+    setUserVoteId(null);
+
+    if (targetLocation) {
+      showToast(`Removed your vote from "${targetLocation.name}".`);
+    }
   };
 
-  /** Deletes a restaurant from the poll and offers an Undo toast action. */
+  /**
+   * Deletes a restaurant from the poll. If the user had voted for the deleted
+   * spot, their saved selection is cleared so they are free to vote again.
+   * Offers an Undo action that restores both the restaurant and their vote.
+   */
   const handleDelete = (id: string) => {
     if (isPollClosed) return;
     const target = locations.find((loc) => loc.id === id);
     if (!target) return;
 
+    const wasUsersVote = userVoteId === id;
+
     setLocations((prev) => prev.filter((loc) => loc.id !== id));
+    if (wasUsersVote) {
+      setUserVoteId(null);
+    }
+
     showToast(`Removed "${target.name}".`, () => {
       setLocations((prev) => {
         if (prev.some((item) => item.id === target.id)) return prev;
         return [...prev, target];
       });
+      // Only restore the user's vote if they haven't picked a different spot in the meantime.
+      if (wasUsersVote) {
+        setUserVoteId((current) => (current === null ? target.id : current));
+      }
       setToast(null);
     });
   };
@@ -195,17 +283,27 @@ export default function App() {
     );
   };
 
-  /** Resets all votes to zero and reopens the poll while keeping all locations. */
+  /**
+   * Resets all votes to zero, clears the user's selected vote from state and
+   * localStorage, and reopens the poll while keeping every restaurant.
+   */
   const handleResetVotes = () => {
     setLocations((prev) => prev.map((loc) => ({...loc, votes: 0})));
+    setUserVoteId(null);
+    saveUserVote(null);
     setPollStatus('open');
     setIsResetModalOpen(false);
-    showToast('All votes reset to zero.');
+    showToast('All votes reset. You can vote again.');
   };
 
-  /** Clears every location and vote and reopens the poll. */
+  /**
+   * Clears every location, all votes, and the user's saved selection, then
+   * reopens the poll.
+   */
   const handleClearAll = () => {
     setLocations([]);
+    setUserVoteId(null);
+    saveUserVote(null);
     setPollStatus('open');
     setSearchQuery('');
     setIsResetModalOpen(false);
@@ -215,9 +313,15 @@ export default function App() {
   /** Loads sample starter spots when the poll is empty. */
   const handleLoadSamples = () => {
     setLocations(createStarterLocations());
+    setUserVoteId(null);
     setPollStatus('open');
     showToast('Loaded sample lunch spots.');
   };
+
+  const selectedLocationName = useMemo(
+    () => locations.find((loc) => loc.id === userVoteId)?.name ?? null,
+    [locations, userVoteId],
+  );
 
   return (
     <div id="top" className="min-h-screen flex flex-col">
@@ -234,7 +338,7 @@ export default function App() {
               Where should we eat today?
             </h1>
             <p className="mt-2.5 text-base text-indigo-100/90 leading-relaxed">
-              Suggest favorite lunch spots, cast live votes, and close the poll when you&apos;re ready to announce the winning restaurant. Everything saves automatically in your browser.
+              Suggest favorite lunch spots, cast your one vote, or switch your pick anytime before the poll closes. Everything saves automatically in your browser.
             </p>
           </div>
 
@@ -286,7 +390,7 @@ export default function App() {
             aria-labelledby="locations-heading"
             className="lg:col-span-8 space-y-4 order-2 lg:order-1"
           >
-            {/* List Toolbar: Heading, Sort & Search */}
+            {/* List Toolbar: Heading, Your Vote hint, Sort & Search */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2
@@ -295,10 +399,18 @@ export default function App() {
                 >
                   Suggested locations
                 </h2>
-                <p className="text-xs text-indigo-100/80 mt-0.5 tabular-nums">
+                <p className="text-xs text-indigo-100/85 mt-0.5 tabular-nums">
                   {visibleLocations.length === locations.length
                     ? `Showing ${locations.length} ${locations.length === 1 ? 'option' : 'options'}`
                     : `Showing ${visibleLocations.length} of ${locations.length} options`}
+                  {selectedLocationName && (
+                    <>
+                      {' · '}
+                      <span className="font-medium text-emerald-200">
+                        Your vote: {selectedLocationName}
+                      </span>
+                    </>
+                  )}
                 </p>
               </div>
 
@@ -396,9 +508,11 @@ export default function App() {
                     totalVotes={totalVotes}
                     isLeading={leaderIds.has(location.id)}
                     isTie={isTie}
+                    isUserVote={userVoteId === location.id}
+                    hasOtherVote={userVoteId !== null && userVoteId !== location.id}
                     isPollClosed={isPollClosed}
                     onVote={handleVote}
-                    onUnvote={handleUnvote}
+                    onRemoveVote={handleRemoveVote}
                     onDelete={handleDelete}
                   />
                 ))}
@@ -436,7 +550,7 @@ export default function App() {
       {/* Quiet Footer */}
       <footer className="w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 mt-4 border-t border-white/10">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-indigo-100/75">
-          <p>LunchVote · Simple team lunch polling</p>
+          <p>LunchVote · One vote per poll</p>
           <p>Saved locally in your browser</p>
         </div>
       </footer>

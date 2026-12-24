@@ -8,6 +8,8 @@ import {FOOD_CATEGORIES, type FoodCategoryId, type LunchLocation, type PollStatu
 /** Versioned localStorage keys used to persist lunch locations, votes, and poll status. */
 const STORAGE_KEY = 'lunchvote_locations_v1';
 const STATUS_KEY = 'lunchvote_status_v1';
+/** Stores the single location ID currently selected by this user in the active poll. */
+const USER_VOTE_KEY = 'lunchvote_user_vote_v1';
 
 /** Valid category IDs for safe deserialization from localStorage. */
 const VALID_CATEGORIES = new Set<FoodCategoryId>(FOOD_CATEGORIES.map((c) => c.id));
@@ -138,6 +140,43 @@ export function loadPollStatus(): PollStatus {
 export function savePollStatus(status: PollStatus): void {
   try {
     window.localStorage.setItem(STATUS_KEY, status);
+  } catch {
+    // Ignore storage failures without breaking the UI.
+  }
+}
+
+/**
+ * Loads the ID of the single restaurant this user voted for from localStorage.
+ * Returns null if the user has not voted yet or if the saved ID no longer
+ * matches an existing restaurant (e.g., after manual storage edits or deletions).
+ */
+export function loadUserVote(validLocations: LunchLocation[]): string | null {
+  try {
+    const savedId = window.localStorage.getItem(USER_VOTE_KEY);
+    if (!savedId) return null;
+    const stillExists = validLocations.some((location) => location.id === savedId);
+    if (!stillExists) {
+      // Remove stale vote references so the user can cast a fresh vote.
+      window.localStorage.removeItem(USER_VOTE_KEY);
+      return null;
+    }
+    return savedId;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Saves or clears the user's single selected vote ID in localStorage.
+ * Passing null removes the key so resetting the poll leaves no stale selection.
+ */
+export function saveUserVote(locationId: string | null): void {
+  try {
+    if (locationId === null) {
+      window.localStorage.removeItem(USER_VOTE_KEY);
+    } else {
+      window.localStorage.setItem(USER_VOTE_KEY, locationId);
+    }
   } catch {
     // Ignore storage failures without breaking the UI.
   }
