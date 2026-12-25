@@ -3,9 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import {ArrowUpDown, Lock, Search, Sparkles, Unlock, UtensilsCrossed, X} from 'lucide-react';
+import {ArrowUpDown, Lock, Search, Sparkles, Trash2, Unlock, UtensilsCrossed, X} from 'lucide-react';
 import {useEffect, useMemo, useRef, useState} from 'react';
 import {AddLocationForm} from './components/AddLocationForm';
+import {DeletePollModal} from './components/DeletePollModal';
 import {Header} from './components/Header';
 import {LocationCard} from './components/LocationCard';
 import {PollSummary} from './components/PollSummary';
@@ -20,6 +21,8 @@ import {
 } from './types/lunch';
 import {
   createStarterLocations,
+  deletePollData,
+  isPollDeleted,
   loadLocations,
   loadPollStatus,
   loadUserVote,
@@ -62,20 +65,29 @@ export default function App() {
   const [sortMode, setSortMode] = useState<SortMode>('votes');
   const [searchQuery, setSearchQuery] = useState('');
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  /**
+   * Tracks whether the poll was just deleted so the persistence effects below
+   * do not immediately recreate empty localStorage keys right after deletion.
+   */
+  const skipPersistRef = useRef<boolean>(isPollDeleted());
 
   const isPollClosed = pollStatus === 'closed';
 
-  // Persist locations and vote counts whenever they change.
+  // Persist locations and vote counts whenever they change (unless the poll was deleted).
   useEffect(() => {
+    if (skipPersistRef.current && locations.length === 0) return;
+    skipPersistRef.current = false;
     saveLocations(locations);
   }, [locations]);
 
-  // Persist poll open/closed status whenever it changes.
+  // Persist poll open/closed status whenever it changes (unless the poll was deleted).
   useEffect(() => {
+    if (skipPersistRef.current && locations.length === 0) return;
     savePollStatus(pollStatus);
-  }, [pollStatus]);
+  }, [pollStatus, locations.length]);
 
   // Persist the user's single selected vote ID (or clear it when null).
   useEffect(() => {
@@ -310,13 +322,39 @@ export default function App() {
     showToast('Poll cleared. Add a new restaurant to start fresh.');
   };
 
+  /**
+   * Permanently deletes the active poll:
+   * 1. Sets `skipPersistRef` so React's persistence effects do not re-create
+   *    empty location or status keys after they are cleared.
+   * 2. Calls `deletePollData()` to remove all restaurant suggestions, vote
+   *    counts, the saved single-vote selection, and poll status from localStorage
+   *    while recording the deleted flag so refreshes stay empty.
+   * 3. Resets in-memory state to zero restaurants, zero votes, no selection,
+   *    and an open status so adding a restaurant immediately starts a new poll.
+   */
+  const handleDeletePoll = () => {
+    skipPersistRef.current = true;
+    deletePollData();
+    setLocations([]);
+    setUserVoteId(null);
+    setPollStatus('open');
+    setSearchQuery('');
+    setIsDeleteModalOpen(false);
+    setIsResetModalOpen(false);
+    showToast('Poll deleted. Add a restaurant to start a new poll.');
+  };
+
   /** Loads sample starter spots when the poll is empty. */
   const handleLoadSamples = () => {
+    skipPersistRef.current = false;
     setLocations(createStarterLocations());
     setUserVoteId(null);
     setPollStatus('open');
     showToast('Loaded sample lunch spots.');
   };
+
+  // A poll is considered active/existing whenever at least one restaurant or vote exists.
+  const hasPoll = locations.length > 0 || totalVotes > 0;
 
   const selectedLocationName = useMemo(
     () => locations.find((loc) => loc.id === userVoteId)?.name ?? null,
@@ -545,6 +583,23 @@ export default function App() {
             )}
           </aside>
         </div>
+
+        {/* Delete Poll Action — displayed at the bottom of the dashboard only when a poll exists */}
+        {hasPoll && (
+          <div className="pt-4 border-t border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <p className="text-xs sm:text-sm text-indigo-100/80">
+              Need a completely clean slate? Deleting this poll removes all restaurants, votes, and your saved selection.
+            </p>
+            <button
+              type="button"
+              onClick={() => setIsDeleteModalOpen(true)}
+              className="inline-flex items-center justify-center gap-2 h-11 px-5 rounded-xl bg-rose-600 text-white text-sm font-semibold shadow-md shadow-rose-950/25 hover:bg-rose-700 active:scale-[0.98] transition-all duration-150 whitespace-nowrap shrink-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-rose-300 focus-visible:ring-offset-2 focus-visible:ring-offset-indigo-900"
+            >
+              <Trash2 className="w-4 h-4" aria-hidden="true" />
+              <span>Delete Poll</span>
+            </button>
+          </div>
+        )}
       </main>
 
       {/* Quiet Footer */}
@@ -563,6 +618,15 @@ export default function App() {
         onClose={() => setIsResetModalOpen(false)}
         onResetVotes={handleResetVotes}
         onClearAll={handleClearAll}
+      />
+
+      {/* Delete Poll Confirmation Modal */}
+      <DeletePollModal
+        isOpen={isDeleteModalOpen}
+        locationCount={locations.length}
+        totalVotes={totalVotes}
+        onClose={() => setIsDeleteModalOpen(false)}
+        onConfirmDelete={handleDeletePoll}
       />
 
       {/* Non-blocking Toast Notification */}

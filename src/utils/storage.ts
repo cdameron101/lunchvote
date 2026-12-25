@@ -10,13 +10,18 @@ const STORAGE_KEY = 'lunchvote_locations_v1';
 const STATUS_KEY = 'lunchvote_status_v1';
 /** Stores the single location ID currently selected by this user in the active poll. */
 const USER_VOTE_KEY = 'lunchvote_user_vote_v1';
+/**
+ * Tracks when the user has explicitly deleted their poll so refreshing the page
+ * keeps the app empty instead of re-seeding starter sample restaurants.
+ */
+const POLL_DELETED_KEY = 'lunchvote_poll_deleted_v1';
 
 /** Valid category IDs for safe deserialization from localStorage. */
 const VALID_CATEGORIES = new Set<FoodCategoryId>(FOOD_CATEGORIES.map((c) => c.id));
 
 /**
  * Starter suggestions displayed only on a user's very first visit
- * (before any data has been written to localStorage).
+ * (before any poll has been created or explicitly deleted).
  */
 export function createStarterLocations(): LunchLocation[] {
   const now = Date.now();
@@ -88,12 +93,29 @@ function sanitizeLocation(raw: unknown): LunchLocation | null {
 }
 
 /**
+ * Returns true if the user previously deleted their poll and has not yet
+ * added new restaurants to start a fresh one.
+ */
+export function isPollDeleted(): boolean {
+  try {
+    return window.localStorage.getItem(POLL_DELETED_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Loads saved locations from localStorage.
- * If no key exists yet, seeds with starter suggestions so the dashboard
- * immediately demonstrates live voting and the leading indicator.
+ * - If the user explicitly deleted the poll (`POLL_DELETED_KEY === 'true'`),
+ *   returns an empty array so sample restaurants are never auto-restored.
+ * - If no poll has ever been stored (first visit), seeds starter suggestions
+ *   so the dashboard immediately demonstrates live voting.
  */
 export function loadLocations(): LunchLocation[] {
   try {
+    if (isPollDeleted()) {
+      return [];
+    }
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (raw === null) {
       const starters = createStarterLocations();
@@ -113,9 +135,14 @@ export function loadLocations(): LunchLocation[] {
 
 /**
  * Persists the full locations list and live vote totals to localStorage.
+ * Whenever a non-empty list is saved, clears the deleted-poll sentinel so
+ * future refreshes load the user's new poll normally.
  */
 export function saveLocations(locations: LunchLocation[]): void {
   try {
+    if (locations.length > 0) {
+      window.localStorage.removeItem(POLL_DELETED_KEY);
+    }
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(locations));
   } catch {
     // Ignore quota or privacy-mode storage failures without breaking the UI.
@@ -177,6 +204,25 @@ export function saveUserVote(locationId: string | null): void {
     } else {
       window.localStorage.setItem(USER_VOTE_KEY, locationId);
     }
+  } catch {
+    // Ignore storage failures without breaking the UI.
+  }
+}
+
+/**
+ * Permanently deletes the current poll from localStorage:
+ * 1. Removes all restaurant suggestions and vote counts (`STORAGE_KEY`).
+ * 2. Removes the user's saved single-vote selection (`USER_VOTE_KEY`).
+ * 3. Removes the saved poll open/closed status (`STATUS_KEY`).
+ * 4. Sets `POLL_DELETED_KEY` so refreshing the browser stays in the empty
+ *    state instead of re-seeding starter sample restaurants.
+ */
+export function deletePollData(): void {
+  try {
+    window.localStorage.removeItem(STORAGE_KEY);
+    window.localStorage.removeItem(USER_VOTE_KEY);
+    window.localStorage.removeItem(STATUS_KEY);
+    window.localStorage.setItem(POLL_DELETED_KEY, 'true');
   } catch {
     // Ignore storage failures without breaking the UI.
   }
